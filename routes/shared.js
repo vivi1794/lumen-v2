@@ -9,7 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { UPLOAD_DIR, bookmarks, comments, consents, curations, db, events, follows, lexicon, likes, modlogs, piiAudit, reports, sessions, smsCodes, stats, transaction, uploadTickets, users, verifications, workDownloads, works } from '../lib/db.js';
 import { Moderator } from '../lib/moderation.js';
-import { checkImage, worksReviewOn } from '../lib/imagecheck.js';
+import { checkImage, imageReviewDecision, worksReviewOn } from '../lib/imagecheck.js';
 import { aiDetect } from '../lib/aidetect.js';
 import { LEGAL_DOCS, LEGAL_KEYS, legalDoc, legalVersions } from '../lib/legal.js';
 import { getStorage } from '../lib/storage.js';
@@ -352,6 +352,7 @@ export {
   works,
   Moderator,
   checkImage,
+  imageReviewDecision,
   worksReviewOn,
   aiDetect,
   LEGAL_DOCS,

@@ -41,6 +41,7 @@ import {
   bookmarks,
   bucket,
   checkImage,
+  imageReviewDecision,
   checkSmsCode,
   clampInt,
   cleanText,
@@ -322,6 +323,50 @@ add('POST', '/api/uploads/putv/:ticketId', async (ctx) => {
   return { slot: slot.slot, url: saved.url, bytes: saved.bytes };
 }, { auth: 'user', raw: true, limit: VIDEO_BODY_LIMIT });
 
+add('POST', '/api/uploads/confirm/:ticketId/:slot', async (ctx) => {
+  const ticketId = String(ctx.params.ticketId || '');
+  const ticket = uploadTickets.byId(ticketId);
+  if (!ticket) throw new HttpError(404, '上传票据不存在或已过期');
+  if (ticket.userId !== ctx.user.id) throw new HttpError(403, '无权使用该上传票据');
+  if (ticket.state !== 'pending') throw new HttpError(409, '该上传票据已被使用');
+  if (ticket.expiresAt < Date.now()) throw new HttpError(410, '上传票据已过期，请重新上传');
+
+  const slotName = String(ctx.params.slot || '');
+  const slot = ticket.slots.find((s) => s.slot === slotName);
+  if (!slot) throw new HttpError(400, '上传档位无效');
+  if (slot.uploaded) throw new HttpError(409, '该档位已经确认过了');
+
+  const storage = getStorage();
+  if (storage.kind !== 's3' || typeof storage.headObject !== 'function') {
+    throw new HttpError(400, '当前存储不支持外部上传确认');
+  }
+  const object = await storage.headObject(slot.key);
+  if (!object) throw new HttpError(400, '对象存储中没有找到上传文件');
+  if (!Number.isSafeInteger(object.bytes) || object.bytes < 1 || object.bytes > slot.maxBytes || object.bytes !== slot.bytes) {
+    throw new HttpError(400, '上传文件大小与票据不符');
+  }
+
+  return transaction(() => {
+    const current = uploadTickets.byId(ticketId);
+    if (!current) throw new HttpError(404, '上传票据不存在或已过期');
+    if (current.userId !== ctx.user.id) throw new HttpError(403, '无权使用该上传票据');
+    if (current.state !== 'pending') throw new HttpError(409, '该上传票据已被使用');
+    if (current.expiresAt < Date.now()) throw new HttpError(410, '上传票据已过期，请重新上传');
+    const currentSlot = current.slots.find((s) => s.slot === slotName);
+    if (!currentSlot) throw new HttpError(400, '上传档位无效');
+    if (currentSlot.uploaded) throw new HttpError(409, '该档位已经确认过了');
+    if (currentSlot.key !== slot.key || currentSlot.bytes !== object.bytes || currentSlot.maxBytes !== slot.maxBytes) {
+      throw new HttpError(409, '上传票据已变化，请重新上传');
+    }
+
+    currentSlot.uploaded = true;
+    currentSlot.url = storage.url(storage.objectKey(currentSlot.key));
+    currentSlot.bytes = object.bytes;
+    uploadTickets.saveSlots(current.id, current.slots);
+    return { slot: currentSlot.slot, url: currentSlot.url, bytes: currentSlot.bytes };
+  });
+}, { auth: 'user' });
+
 add('POST', '/api/works', async (ctx) => {
   if (!limiter(`upload:${ctx.user.id}`, 30, 60 * 60 * 1000)) throw new HttpError(429, '发布过于频繁，请稍后再试');
   const b = ctx.body;
@@ -360,6 +405,7 @@ add('POST', '/api/works', async (ctx) => {
     if (!ticket) throw new HttpError(404, '上传票据不存在');
     if (ticket.userId !== ctx.user.id) throw new HttpError(403, '无权使用该上传票据');
     if (ticket.state !== 'pending') throw new HttpError(409, '该上传票据已被使用');
+    if (ticket.expiresAt < Date.now()) throw new HttpError(410, '上传票据已过期，请重新上传');
     if (mediaType === 'video') {
       const vSlot = ticket.slots.find((s) => s.slot === 'video');
       if (!vSlot || !vSlot.uploaded || !vSlot.url) throw new HttpError(400, '视频尚未上传完成');
@@ -422,11 +468,13 @@ add('POST', '/api/works', async (ctx) => {
   }
   const duration = mediaType === 'video' ? clampInt(b.duration, 0, 36000, 0) : 0;
 
-  // 先审后发：开关打开时新作品先进待审队列，作者自己和管理员能看到，别人看不到。
-  // 机器审核（lib/imagecheck.js）没配就明确返回「没审」——不能当成通过。
+  // 未审/需复核始终进待审队列；手动开关还会让机器已通过的作品也先审后发。
+  // 只有明确通过且手动开关关闭时才直接公开。
   const imageVerdict = await checkImage(thumbUrl || fileUrl);
   const reviewOn = worksReviewOn();
-  const moderationStatus = reviewOn ? 'pending' : 'ok';
+  const imageDecision = imageReviewDecision(imageVerdict, reviewOn);
+  if (imageDecision.action === 'reject') throw new HttpError(422, '作品未通过图片审核');
+  const { moderationStatus, pendingReview } = imageDecision;
   // AI 自动检测的接入位。没配检测能力时**明确返回「没审」**，不能当成「没问题」。
   const aiVerdict = isAi ? await aiDetect(thumbUrl || fileUrl) : null;
 
@@ -451,8 +499,8 @@ add('POST', '/api/works', async (ctx) => {
     downloadPolicy: policy,
     downloadPoints: dlPoints,
     moderationStatus,
-    moderationNote: reviewOn
-      ? `机器审核：${imageVerdict.reason || imageVerdict.action}`
+    moderationNote: pendingReview
+      ? `机器审核：${imageVerdict?.reason || imageVerdict?.action || '需人工复核'}`
       : aiVerdict
         ? `AI 检测：${aiVerdict.reason || aiVerdict.action}`
         : '',
@@ -478,7 +526,7 @@ add('POST', '/api/works', async (ctx) => {
     hint: t.hint || '',
     pointsEarned: earned,
     moderationStatus,
-    pendingReview: reviewOn,
+    pendingReview,
     briefs,
   };
 }, { auth: 'user', limit: 12 * 1024 * 1024 });

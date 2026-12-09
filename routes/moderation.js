@@ -172,9 +172,8 @@ export function register(add) {
 /**
  * 「先审后发」的审核队列。
  *
- * 机器审核（lib/imagecheck.js）没配第三方账号时只挡文本，
- * 图片违规挡不住 —— 所以开了 GUANGYU_WORKS_REVIEW 之后，
- * 新作品先落在这个队列里，由管理员看图放行。
+ * 机器审核（lib/imagecheck.js）未审或需复核时作品进入这个队列；
+ * GUANGYU_WORKS_REVIEW 还可让机器通过的作品也先由管理员看图放行。
  */
 add('GET', '/api/admin/works/pending', async () => ({
   items: works.pendingReview(50),

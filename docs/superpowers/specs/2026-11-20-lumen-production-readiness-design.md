@@ -205,14 +205,16 @@ export function createImageChecker(env)         // → { kind, check(url) } | nu
 
 ### 先审后发
 
-环境变量 `GUANGYU_WORKS_REVIEW=1` 开启：
+`GUANGYU_WORKS_REVIEW=1` 表示即使机器判为通过，也继续人工先审后发；机器没有结论时则不受此开关影响，始终进入人工队列。
 
-| 情况 | 作品状态 | 谁能看到 |
+| 图片机器结论 | 开关 | 处理 | 谁能看到 |
 | --- | --- | --- |
-| 开关关闭（默认） | `published` | 所有人 |
-| 开关开启 | `moderation_status = 'pending'` | **只有作者自己和管理员** |
-| 管理员放行 | `moderation_status = 'ok'` + `published` | 所有人 |
-| 管理员驳回 | `moderation_status = 'rejected'` + `status = 'removed'` | 只有作者看得到原因 |
+| `pass` | 关闭 | `moderation_status = 'ok'`，正常发布 | 所有人 |
+| `pass` | 开启 | `moderation_status = 'pending'` | **只有作者自己和管理员** |
+| `skip` / `review` / 未知结论 | 任意 | `moderation_status = 'pending'`，等待人工审核 | **只有作者自己和管理员** |
+| `reject` | 任意 | 拒绝本次发布，不创建作品 | 无作品公开 |
+| 管理员放行 | 任意 | `moderation_status = 'ok'` + `published` | 所有人 |
+| 管理员驳回 | 任意 | `moderation_status = 'rejected'` + `status = 'removed'` | 只有作者看得到原因 |
 
 新增列（迁移 v12，与 `user_consents` 同批）：
 
@@ -223,7 +225,7 @@ ALTER TABLE works ADD COLUMN moderated_by     INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE works ADD COLUMN moderated_at     INTEGER NOT NULL DEFAULT 0;
 ```
 
-**默认 `ok`** —— 不开开关就不改变任何现有行为，回归测试不用重写。
+**既有作品默认 `ok`**；新作品只有明确的机器 `pass` 且手动审核开关关闭时才可直接公开。
 
 ### 后台
 

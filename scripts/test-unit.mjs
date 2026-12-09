@@ -24,7 +24,7 @@ process.env.GUANGYU_DB = ':memory:';
 const { runMigrations, currentVersion, MIGRATIONS } = await import('../lib/migrations.js');
 
 // 依赖真实 db.js 的模块必须用动态 import，确保 GUANGYU_DB 已指向内存库
-const { db, transaction, works, comments, workDownloads } = await import('../lib/db.js');
+const { db, transaction, works, comments, workDownloads, uploadTickets } = await import('../lib/db.js');
 
 /**
  * 迁移版本清单：由 MIGRATIONS 派生。
@@ -759,7 +759,7 @@ test('作品下架原语：建议评论行缺失时保留采纳标记，不静�
 
 /* ---------------------------------------------------- 存储抽象 lib/storage.js */
 
-const { LocalStorage, S3Storage, createStorage, readS3Config } = await import('../lib/storage.js');
+const { LocalStorage, S3Storage, createStorage, readS3Config, getStorage, setStorage } = await import('../lib/storage.js');
 
 test('LocalStorage 写入、取 URL、删除，删除不存在的文件不报错', async () => {
   const dir = path.join(os.tmpdir(), `lumen-storage-${process.pid}-${Date.now()}`);
@@ -834,6 +834,40 @@ test('S3Storage 的 path 风格与 virtual 风格给出不同的签名主机名'
   assert.ok(p.url('a.jpg').includes('/examplebucket/lumen/a.jpg'));
 });
 
+test('S3Storage 用预签名 HEAD 获取对象真实大小，缺失对象返回 null', async () => {
+  const s = new S3Storage({
+    endpoint: 'http://127.0.0.1:9000',
+    bucket: 'test',
+    region: 'us-east-1',
+    accessKeyId: 'test-key',
+    secretAccessKey: 'test-secret',
+    publicBase: 'https://cdn.example.test',
+    prefix: 'lumen',
+    style: 'path',
+  });
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  try {
+    globalThis.fetch = async (url, options) => {
+      requests.push({ url: String(url), options });
+      return { status: 200, ok: true, headers: new Headers({ 'content-length': '42' }) };
+    };
+    const found = await s.headObject('w-1-a.jpg');
+    assert.deepEqual(found, { url: 'https://cdn.example.test/lumen/w-1-a.jpg', bytes: 42 });
+    assert.equal(requests[0].options.method, 'HEAD');
+    assert.equal(new URL(requests[0].url).searchParams.get('X-Amz-Algorithm'), 'AWS4-HMAC-SHA256');
+
+    globalThis.fetch = async () => ({ status: 404, ok: false, headers: new Headers() });
+    assert.equal(await s.headObject('missing.jpg'), null);
+    globalThis.fetch = async () => ({ status: 200, ok: true, headers: new Headers() });
+    await assert.rejects(s.headObject('no-size.jpg'), /有效文件大小/);
+    globalThis.fetch = async () => ({ status: 503, ok: false, headers: new Headers() });
+    await assert.rejects(s.headObject('unavailable.jpg'), /校验失败: 503/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('readS3Config 缺任何一项都视为未启用（零依赖开箱即跑）', () => {
   assert.equal(readS3Config({}), null);
   assert.equal(readS3Config({ GUANGYU_S3_ENDPOINT: 'https://x' }), null);
@@ -851,6 +885,152 @@ test('readS3Config 缺任何一项都视为未启用（零依赖开箱即跑）'
 test('createStorage 默认走本地磁盘', () => {
   assert.equal(createStorage({}).kind, 'local');
   assert.equal(createStorage({ GUANGYU_STORAGE: 's3' }, { warn: false }).kind, 'local', 'S3 配置不全时回退本地');
+});
+
+/* ----------------------------------------------- S3 上传完成确认 */
+const { register: registerUploadRoutes } = await import('../routes/uploads.js');
+const uploadRouteMap = new Map();
+registerUploadRoutes((method, route, handler, options) => {
+  uploadRouteMap.set(`${method} ${route}`, { handler, options });
+});
+const confirmUploadRoute = uploadRouteMap.get('POST /api/uploads/confirm/:ticketId/:slot');
+let uploadTicketSequence = 0;
+
+function makeUploadTicket(userId, slots, expiresAt = Date.now() + 60_000) {
+  const id = `unit-upload-${process.pid}-${++uploadTicketSequence}`;
+  uploadTickets.create({ id, userId, kind: 'showcase', slots, expiresAt });
+  return id;
+}
+
+function makeUploadSlot(slot, key, bytes, maxBytes = bytes + 100) {
+  return { slot, key, bytes, maxBytes, uploaded: false, url: '', ext: 'jpg', contentType: 'image/jpeg' };
+}
+
+function confirmationContext(ticketId, slot, userId, body = {}) {
+  return { params: { ticketId, slot }, user: { id: userId }, body };
+}
+
+test('S3 上传确认仅按服务端对象元数据更新图片与视频票据', async () => {
+  assert.ok(confirmUploadRoute, '确认路由已注册');
+  assert.equal(confirmUploadRoute.options.auth, 'user', '确认路由要求登录');
+  const ownerId = makeUser(`s3_confirm_${process.pid}`);
+  const image = makeUploadSlot('full', 'w-image.jpg', 42);
+  const video = { ...makeUploadSlot('video', 'w-video.mp4', 84), ext: 'mp4', contentType: 'video/mp4' };
+  const ticketId = makeUploadTicket(ownerId, [image, video]);
+  const previousStorage = getStorage();
+  const storage = new S3Storage({
+    endpoint: 'http://127.0.0.1:9000',
+    bucket: 'test',
+    region: 'us-east-1',
+    accessKeyId: 'test-key',
+    secretAccessKey: 'test-secret',
+    publicBase: '',
+    prefix: 'lumen',
+    style: 'path',
+  });
+  const originalFetch = globalThis.fetch;
+  const checkedKeys = [];
+  try {
+    setStorage(storage);
+    globalThis.fetch = async (url, options) => {
+      checkedKeys.push({ pathname: new URL(url).pathname, method: options.method });
+      const bytes = new URL(url).pathname.endsWith('w-video.mp4') ? '84' : '42';
+      return { status: 200, ok: true, headers: new Headers({ 'content-length': bytes }) };
+    };
+    const imageResult = await confirmUploadRoute.handler(confirmationContext(ticketId, 'full', ownerId, {
+      url: 'https://attacker.invalid/other.jpg',
+      bytes: 999,
+    }));
+    assert.deepEqual(imageResult, { slot: 'full', url: storage.url(storage.objectKey(image.key)), bytes: 42 });
+    const videoResult = await confirmUploadRoute.handler(confirmationContext(ticketId, 'video', ownerId));
+    assert.equal(videoResult.slot, 'video');
+    assert.equal(videoResult.bytes, 84);
+    assert.ok(checkedKeys.every((request) => request.method === 'HEAD'));
+    assert.equal(uploadTickets.byId(ticketId).slots.find((slot) => slot.slot === 'full').bytes, 42);
+    assert.equal(uploadTickets.byId(ticketId).slots.find((slot) => slot.slot === 'video').uploaded, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    setStorage(previousStorage);
+  }
+});
+
+test('S3 上传确认拒绝他人、过期、重复与错误大小，且不改变票据', async () => {
+  const ownerId = makeUser(`s3_owner_${process.pid}`);
+  const otherId = makeUser(`s3_other_${process.pid}`);
+  const slot = makeUploadSlot('thumb', 'w-check.jpg', 42);
+  const ticketId = makeUploadTicket(ownerId, [slot]);
+  const expiredId = makeUploadTicket(ownerId, [makeUploadSlot('full', 'w-expired.jpg', 42)], Date.now() - 1);
+  const previousStorage = getStorage();
+  const storage = new S3Storage({
+    endpoint: 'http://127.0.0.1:9000',
+    bucket: 'test',
+    region: 'us-east-1',
+    accessKeyId: 'test-key',
+    secretAccessKey: 'test-secret',
+    publicBase: '',
+    prefix: 'lumen',
+    style: 'path',
+  });
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  try {
+    setStorage(storage);
+    globalThis.fetch = async () => {
+      fetchCalls++;
+      return { status: 200, ok: true, headers: new Headers({ 'content-length': '41' }) };
+    };
+    await assert.rejects(confirmUploadRoute.handler(confirmationContext(ticketId, 'thumb', otherId)), /无权使用/);
+    await assert.rejects(confirmUploadRoute.handler(confirmationContext(expiredId, 'full', ownerId)), /过期/);
+    await assert.rejects(confirmUploadRoute.handler(confirmationContext(ticketId, 'thumb', ownerId)), /大小与票据不符/);
+    assert.equal(uploadTickets.byId(ticketId).slots[0].uploaded, false);
+    assert.equal(fetchCalls, 1, '越权与过期票据在访问对象存储前即被拒绝');
+
+    globalThis.fetch = async () => ({ status: 404, ok: false, headers: new Headers() });
+    await assert.rejects(confirmUploadRoute.handler(confirmationContext(ticketId, 'thumb', ownerId)), /没有找到上传文件/);
+    assert.equal(uploadTickets.byId(ticketId).slots[0].uploaded, false);
+
+    globalThis.fetch = async () => ({ status: 200, ok: true, headers: new Headers({ 'content-length': '42' }) });
+    await confirmUploadRoute.handler(confirmationContext(ticketId, 'thumb', ownerId));
+    await assert.rejects(confirmUploadRoute.handler(confirmationContext(ticketId, 'thumb', ownerId)), /确认过/);
+    assert.equal(uploadTickets.byId(ticketId).slots[0].uploaded, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    setStorage(previousStorage);
+  }
+});
+
+test('并发 S3 确认只有一个请求能标记 slot', async () => {
+  const ownerId = makeUser(`s3_race_${process.pid}`);
+  const ticketId = makeUploadTicket(ownerId, [makeUploadSlot('poster', 'w-poster.jpg', 42)]);
+  const previousStorage = getStorage();
+  const storage = new S3Storage({
+    endpoint: 'http://127.0.0.1:9000',
+    bucket: 'test',
+    region: 'us-east-1',
+    accessKeyId: 'test-key',
+    secretAccessKey: 'test-secret',
+    publicBase: '',
+    prefix: 'lumen',
+    style: 'path',
+  });
+  const originalFetch = globalThis.fetch;
+  try {
+    setStorage(storage);
+    globalThis.fetch = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return { status: 200, ok: true, headers: new Headers({ 'content-length': '42' }) };
+    };
+    const results = await Promise.allSettled([
+      confirmUploadRoute.handler(confirmationContext(ticketId, 'poster', ownerId)),
+      confirmUploadRoute.handler(confirmationContext(ticketId, 'poster', ownerId)),
+    ]);
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    assert.equal(results.filter((result) => result.status === 'rejected').length, 1);
+    assert.match(results.find((result) => result.status === 'rejected').reason.message, /确认过/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    setStorage(previousStorage);
+  }
 });
 
 /* ------------------------------------------------- 积分转移 lib/points.js */
@@ -1339,7 +1519,7 @@ test('协议：未知 key 返回 null 而不是抛错', () => {
 });
 
 /* --------------------------------------------------- 图片审核接入位 lib/imagecheck.js */
-const { IMAGE_CHECK, checkImage, createImageChecker, readImageCheckConfig, worksReviewOn } =
+const { IMAGE_CHECK, checkImage, createImageChecker, readImageCheckConfig, worksReviewOn, imageReviewDecision } =
   await import('../lib/imagecheck.js');
 
 test('图片审核：没配凭据就是「没审」，不是「通过」', () => {
@@ -1363,6 +1543,33 @@ test('图片审核：审核服务自己出错时不能当成通过', async () =>
   const r = await checkImage('/uploads/x.jpg', broken);
   assert.equal(r.action, IMAGE_CHECK.SKIP);
   assert.match(r.reason, /异常/);
+  const invalid = await checkImage('/uploads/x.jpg', { check: async () => ({ action: 'approved' }) });
+  assert.equal(invalid.action, IMAGE_CHECK.REVIEW, '无效结果按需人工复核处理');
+});
+
+test('图片审核：仅 PASS 且关闭人工审核时公开，SKIP/REVIEW 始终待审，REJECT 始终拒绝', () => {
+  const cases = [
+    [IMAGE_CHECK.PASS, false, 'ok', false],
+    [IMAGE_CHECK.PASS, true, 'pending', true],
+    [IMAGE_CHECK.SKIP, false, 'pending', true],
+    [IMAGE_CHECK.SKIP, true, 'pending', true],
+    [IMAGE_CHECK.REVIEW, false, 'pending', true],
+    [IMAGE_CHECK.REVIEW, true, 'pending', true],
+    [IMAGE_CHECK.REJECT, false, 'rejected', false],
+    [IMAGE_CHECK.REJECT, true, 'rejected', false],
+  ];
+  for (const [action, reviewOn, moderationStatus, pendingReview] of cases) {
+    assert.deepEqual(
+      imageReviewDecision({ action }, reviewOn),
+      { action, moderationStatus, pendingReview },
+      `${action} / manual review ${reviewOn}`,
+    );
+  }
+  assert.deepEqual(
+    imageReviewDecision({ action: 'unexpected' }, false),
+    { action: IMAGE_CHECK.REVIEW, moderationStatus: 'pending', pendingReview: true },
+    '未知审核结论按待审处理',
+  );
 });
 
 test('图片审核：凭据不全时按「没配」处理，不启用', () => {

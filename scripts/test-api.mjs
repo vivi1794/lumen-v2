@@ -304,6 +304,13 @@ let newWorkId = 0;
   newWorkId = r.data.work?.id;
   ok(r.data.work?.tags?.length === 2, '标签保存正确');
   ok(r.data.work?.likeCount === 0, '初始点赞为 0');
+  await asAdmin();
+  const approval = await req(`/api/admin/works/${newWorkId}/moderate`, {
+    method: 'POST',
+    body: { action: 'approve' },
+  });
+  ok(approval.status === 200, '管理员放行测试作品以覆盖公开互动流程', String(approval.status));
+  await asUser('lin');
 
   const bad = await req('/api/works', {
     method: 'POST',
@@ -332,6 +339,8 @@ let ticketWorkId = 0;
     body: { kind: 'showcase', slots: [{ slot: 'full', bytes: 1024, contentType: 'image/jpeg' }] },
   });
   ok(guestTicket.status === 401, '未登录申请票据被拒绝', String(guestTicket.status));
+  const guestConfirm = await req('/api/uploads/confirm/unknown/full', { method: 'POST', body: {} });
+  ok(guestConfirm.status === 401, '未登录不能确认上传票据', String(guestConfirm.status));
   cookie = authedCookie;
 
   const ticket = await req('/api/uploads/tickets', {
@@ -440,6 +449,13 @@ console.log('\n—— 下载与下载门槛 ——');
   const gatedId = gated.data.work?.id || 0;
   ok(gated.data.work?.downloadPolicy === 'points', '作品记录了下载策略');
   ok(gated.data.work?.downloadPoints === 50, '作品记录了所需积分');
+  await asAdmin();
+  const gatedApproval = await req(`/api/admin/works/${gatedId}/moderate`, {
+    method: 'POST',
+    body: { action: 'approve' },
+  });
+  ok(gatedApproval.status === 200, '管理员放行下载测试作品', String(gatedApproval.status));
+  await asUser('lin');
 
   const noPoints = await req('/api/works', {
     method: 'POST',
@@ -501,6 +517,9 @@ console.log('\n—— 下载与下载门槛 ——');
     body: { title: '接口测试 · 不开放下载', image: dataUrl, thumb: dataUrl, downloadPolicy: 'none' },
   });
   const closedId = closed.data.work?.id || 0;
+  await asAdmin();
+  await req(`/api/admin/works/${closedId}/moderate`, { method: 'POST', body: { action: 'approve' } });
+  await asUser('lin');
   const closedDl = await fetch(`${BASE}/api/works/${closedId}/download`, { method: 'POST', headers: { cookie } });
   ok(closedDl.status === 400, '未开放下载的作品下载被拒绝', String(closedDl.status));
 
@@ -510,6 +529,9 @@ console.log('\n—— 下载与下载门槛 ——');
     body: { title: '接口测试 · 免费下载', image: dataUrl, thumb: dataUrl, downloadPolicy: 'free' },
   });
   const freeId = free.data.work?.id || 0;
+  await asAdmin();
+  await req(`/api/admin/works/${freeId}/moderate`, { method: 'POST', body: { action: 'approve' } });
+  await asUser('lin');
   const freeDl = await fetch(`${BASE}/api/works/${freeId}/download`, { method: 'POST', headers: { cookie } });
   ok(freeDl.status === 200, '自由下载可用', String(freeDl.status));
   ok(Number(freeDl.headers.get('x-download-cost')) === 0, '自由下载不扣分');
@@ -1322,22 +1344,30 @@ console.log('\n—— 账号安全：改密码与注销 ——');
 
 console.log('\n—— 作品审核（先审后发）——');
 {
-  // 开关关闭（默认）：作品直接公开。
-  // 开了开关的那条路径要在**另一个开了 GUANGYU_WORKS_REVIEW=1 的实例**上测，
-  // 单独放在 verify/review-check.mjs —— 一个服务实例只有一种开关状态。
+  // 默认没有机器审核服务：SKIP 即使在手动先审后发开关关闭时也必须进入人审队列。
   await asUser('lin');
   const pub = await req('/api/works', {
     method: 'POST',
     body: { title: '审核开关关闭时', description: 'x', kind: 'showcase', image: dataUrl, thumb: dataUrl, width: 760, height: 507 },
   });
   ok(pub.status === 200, '发布成功', String(pub.status));
-  ok(pub.data.moderationStatus === 'ok', '开关关闭时直接放行', pub.data.moderationStatus);
-  ok(pub.data.pendingReview === false, '开关关闭时不需要审核', String(pub.data.pendingReview));
+  ok(pub.data.moderationStatus === 'pending', '未配置图片审核时进入人审队列', pub.data.moderationStatus);
+  ok(pub.data.pendingReview === true, '未审核作品不因手动开关关闭而公开', String(pub.data.pendingReview));
 
-  // 审核队列接口在开关关闭时可用，只是空的
+  // 开关状态只反映手动先审后发，不会关闭对 SKIP 的人审保护。
   await asAdmin();
   const queue = await req('/api/admin/works/pending');
-  ok(queue.status === 200 && queue.data.reviewOn === false, '后台能读到「先审后发未开启」', String(queue.status));
+  ok(queue.status === 200 && queue.data.reviewOn === false, '后台反映手动先审后发开关关闭', String(queue.status));
+  ok(queue.data.items?.some((w) => w.id === pub.data.work.id), '未审作品仍出现在管理员审核队列');
+  await asUser('zhou');
+  const hidden = await req(`/api/works/${pub.data.work.id}`);
+  ok(hidden.status === 403 || hidden.status === 404, '未审作品对其他用户不可见', String(hidden.status));
+  await asAdmin();
+  const approved = await req(`/api/admin/works/${pub.data.work.id}/moderate`, {
+    method: 'POST',
+    body: { action: 'approve' },
+  });
+  ok(approved.status === 200, '管理员仍可放行待审作品', String(approved.status));
 
   await asUser('lin');
   await req(`/api/works/${pub.data.work.id}`, { method: 'DELETE' });

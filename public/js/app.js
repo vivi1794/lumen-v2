@@ -654,12 +654,12 @@ async function publishWork(form) {
       body: { kind: state.upload.kind, slots },
     });
 
-    for (const t of ticket.targets) {
-      const blob = blobs[t.slot];
+    for (const target of ticket.targets) {
+      const blob = blobs[target.slot];
       if (!blob) continue;
-      const res = await fetch(t.url, {
-        method: t.method,
-        headers: t.headers,
+      const res = await fetch(target.url, {
+        method: target.method,
+        headers: target.headers,
         body: blob,
         credentials: 'same-origin',
       });
@@ -672,6 +672,12 @@ async function publishWork(form) {
           /* 非 JSON 响应就用默认文案 */
         }
         throw new Error(msg);
+      }
+      if (target.external) {
+        await api(`/api/uploads/confirm/${ticket.ticketId}/${encodeURIComponent(target.slot)}`, {
+          method: 'POST',
+          body: {},
+        });
       }
     }
 
