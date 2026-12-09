@@ -3,6 +3,10 @@
   "version": "2.6.0",
   "description": "光屿 Lumen 桌面应用",
   "author": "Lumen",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vivi1794/lumen-v2.git"
+  },
   "main": "main.js",
   "private": true,
   "scripts": {
