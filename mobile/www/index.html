@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>光屿 Lumen</title>
+<!--
+  构建期配置：默认服务器地址（由 scripts/build-apk.mjs 生成）。
+  这个文件**不入库**（在 .gitignore 里）—— 它是构建产物。
+  没入库时脚本加载失败，用 onerror 兜住，退回手填地址的旧行为。
+-->
+<script src="config.js" onerror="window.LUMEN_DEFAULT_SERVER = ''"></script>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; min-height: 100vh; box-sizing: border-box;
+    padding: 32px 24px calc(24px + env(safe-area-inset-bottom));
+    background: #0b0b0c; color: #e8e6e3;
+    font: 15px/1.6 system-ui, "Microsoft YaHei", sans-serif;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  .wrap { width: 100%; max-width: 420px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 20px; font-weight: 600; color: #e0a75e; }
+  .sub { margin: 0 0 24px; color: #9a958d; font-size: 13px; }
+  label { display: block; margin: 0 0 6px; color: #9a958d; font-size: 12px; }
+  input[type=text] {
+    width: 100%; box-sizing: border-box; padding: 11px 12px;
+    background: #141416; color: #e8e6e3;
+    border: 1px solid #2a2a2e; border-radius: 8px; font: inherit;
+  }
+  input[type=text]:focus { outline: none; border-color: #e0a75e; }
+  .hint { color: #8b867e; font-size: 12px; margin: 8px 0 0; }
+  .actions { margin-top: 22px; display: flex; gap: 10px; }
+  button {
+    flex: 1; padding: 11px 18px; border-radius: 8px; border: 1px solid #33333a;
+    background: #191a1d; color: #e8e6e3; font: inherit; cursor: pointer;
+  }
+  button.primary { background: #e0a75e; border-color: #e0a75e; color: #16130d; font-weight: 600; }
+  button[hidden] { display: none; }
+  #message { min-height: 20px; margin: 14px 0 0; font-size: 13px; color: #d98a6a; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>光屿 Lumen</h1>
+  <p class="sub">连接你的光屿服务器，开始浏览作品流。</p>
+
+  <form id="form" novalidate>
+    <label for="serverUrl">服务器地址</label>
+    <input type="text" id="serverUrl" placeholder="http://192.168.1.10:4199"
+           autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
+    <p class="hint">填写运行光屿 Lumen 的那台机器的地址，例如 http://192.168.1.10:4199 。地址只保存在本机。</p>
+
+    <div class="actions">
+      <button id="reset" type="button" hidden>清除地址</button>
+      <button class="primary" type="submit">连接</button>
+    </div>
+    <p id="message"></p>
+  </form>
+</div>
+
+<script>
+  var KEY = 'serverUrl';
+
+  /**
+   * 构建期预置的服务器地址（window.LUMEN_DEFAULT_SERVER）。
+   * 有值 → 首次启动直接连过去，群友不用手填；
+   * 没有或格式不对 → 退回手填表单（老行为，仍然可用）。
+   */
+  function presetServer() {
+    try {
+      var v = (window.LUMEN_DEFAULT_SERVER || '').trim();
+      return v ? normalize(v) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // 存储层：优先用 @capacitor/preferences 的原生插件；
+  // 插件不可用时（例如在桌面浏览器里预览本页面）退回到 localStorage。
+  function plugin() {
+    var cap = window.Capacitor;
+    if (!cap || !cap.Plugins) return null;
+    try {
+      return cap.Plugins.Preferences || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function readUrl() {
+    var p = plugin();
+    if (p) {
+      return Promise.resolve(p.get({ key: KEY }))
+        .then(function (r) { return (r && r.value) || ''; })
+        .catch(function () { return localStorage.getItem(KEY) || ''; });
+    }
+    return Promise.resolve(localStorage.getItem(KEY) || '');
+  }
+
+  function writeUrl(value) {
+    var p = plugin();
+    if (p) {
+      return Promise.resolve(p.set({ key: KEY, value: value }))
+        .catch(function () { localStorage.setItem(KEY, value); });
+    }
+    localStorage.setItem(KEY, value);
+    return Promise.resolve();
+  }
+
+  function removeUrl() {
+    var p = plugin();
+    if (p) {
+      return Promise.resolve(p.remove({ key: KEY }))
+        .catch(function () { localStorage.removeItem(KEY); });
+    }
+    localStorage.removeItem(KEY);
+    return Promise.resolve();
+  }
+
+  // 补全协议头、去尾斜杠；非法地址返回 null。
+  function normalize(raw) {
+    var v = (raw || '').trim();
+    if (!v) return null;
+    if (!/^https?:\/\//i.test(v)) v = 'http://' + v;
+    v = v.replace(/\/+$/, '');
+    try {
+      var u = new URL(v);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+      if (!u.hostname) return null;
+      return u.origin + (u.pathname === '/' ? '' : u.pathname) + u.search;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  var form = document.getElementById('form');
+  var input = document.getElementById('serverUrl');
+  var message = document.getElementById('message');
+  var resetBtn = document.getElementById('reset');
+
+  function showForm(value) {
+    input.value = value || '';
+    resetBtn.hidden = !value;
+    message.textContent = '';
+    form.hidden = false;
+  }
+
+  // 从站点返回时（history 里还留着这一页）不再自动跳转，把配置页交给用户。
+  function cameBackFromSite() {
+    var ref = document.referrer;
+    return !!(ref && /^https?:\/\//i.test(ref) && ref.indexOf(location.origin) !== 0);
+  }
+
+  function go(url) {
+    // 先压一条占位历史，再 replace：这样从站点按返回键能回到本配置页，
+    // 而不是直接退出应用（replace 本身会顶掉当前条目）。
+    try {
+      history.pushState({ lumen: 'config' }, '', location.href);
+    } catch (e) { /* 忽略 */ }
+    location.replace(url);
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var url = normalize(input.value);
+    if (!url) {
+      message.textContent = '地址格式不对，示例：http://192.168.1.10:4199';
+      return;
+    }
+    writeUrl(url).then(function () { go(url); });
+  });
+
+  resetBtn.addEventListener('click', function () {
+    removeUrl().then(function () {
+      input.value = '';
+      resetBtn.hidden = true;
+      message.textContent = '已清除服务器地址。';
+    });
+  });
+
+  readUrl().then(function (stored) {
+    if (stored && !cameBackFromSite()) {
+      go(stored);
+      return;
+    }
+    // 没存过地址，但构建时预置了一个 → 直接连过去，不再让群友填表
+    if (!stored) {
+      var preset = presetServer();
+      if (preset) {
+        writeUrl(preset).then(function () { go(preset); });
+        return;
+      }
+    }
+    showForm(stored);
+  });
+</script>
+</body>
+</html>

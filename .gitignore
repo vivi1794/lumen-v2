@@ -1,0 +1,61 @@
+# ============================================================
+# 光屿 Lumen · GitHub 发布清单
+# ============================================================
+
+# 运行时数据 —— 绝不入库
+data/app.db
+data/app.db-shm
+data/app.db-wal
+data/uploads/*
+!data/uploads/.gitkeep
+data/backups/
+
+# 运行时状态与分发产物（监督器 PID / 日志 / 隧道地址 / 下载目录）
+data/runtime/
+data/dist/
+
+# 设备指纹密钥（反作弊）：每个部署自己生成，绝不能进仓库
+data/.secret
+
+node_modules/
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+*.log
+
+# 生产环境变量（含密钥，见 deploy/prod.env.example）
+deploy/prod.env
+deploy/*.local.yml
+.env
+.env.*
+
+# 截图巡检产物（可由 node scripts/shoot.mjs 再生；v1 基线提交已收录原图）
+data/shots/
+
+# 桌面端构建产物
+desktop/release/
+desktop/release-*/
+desktop/app/
+desktop/build-output/
+
+# Android 构建产物（mobile/android/.gitignore 已覆盖，这里再兜一层）
+mobile/android/app/build/
+mobile/android/build/
+mobile/android/.gradle/
+mobile/android/local.properties
+
+# Android 发布签名（口令在 keystore.properties 里 —— 绝不能进仓库）
+mobile/android/keystore.properties
+mobile/android/*.keystore
+mobile/android/*.jks
+
+# APK 产物（可由 node scripts/build-apk.mjs 再生）
+data/apk/
+
+# GitHub 源码包（可由 node scripts/package-github.mjs 再生）
+data/package/
+
+# 构建期生成的默认服务器地址（可由 scripts/build-apk.mjs 再生）
+mobile/www/config.js

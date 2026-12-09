@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>设置 · 光屿 Lumen</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; padding: 22px 24px 18px;
+    background: #0b0b0c; color: #e8e6e3;
+    font: 14px/1.6 system-ui, "Microsoft YaHei", sans-serif;
+  }
+  h1 { margin: 0 0 16px; font-size: 16px; font-weight: 600; color: #e0a75e; }
+  fieldset { border: 1px solid #2a2a2e; border-radius: 8px; padding: 12px 14px 14px; margin: 0 0 16px; }
+  legend { padding: 0 6px; color: #9a958d; font-size: 12px; }
+  label.mode { display: block; padding: 5px 0; cursor: pointer; }
+  label.mode input { margin-right: 8px; accent-color: #e0a75e; }
+  input[type=text] {
+    width: 100%; box-sizing: border-box; padding: 8px 10px;
+    background: #141416; color: #e8e6e3;
+    border: 1px solid #2a2a2e; border-radius: 6px; font: inherit;
+  }
+  input[type=text]:disabled { opacity: .45; }
+  .hint { color: #8b867e; font-size: 12px; margin: 6px 0 0; }
+  .actions { display: flex; justify-content: flex-end; gap: 10px; }
+  button {
+    padding: 7px 18px; border-radius: 6px; border: 1px solid #33333a;
+    background: #191a1d; color: #e8e6e3; font: inherit; cursor: pointer;
+  }
+  button.primary { background: #e0a75e; border-color: #e0a75e; color: #16130d; font-weight: 600; }
+  #message { min-height: 18px; margin-top: 10px; font-size: 12px; color: #d98a6a; }
+</style>
+</head>
+<body>
+<h1>服务器设置</h1>
+
+<fieldset>
+  <legend>运行模式</legend>
+  <label class="mode"><input type="radio" name="mode" value="local"> 本地自带（装完即用，无需服务器）</label>
+  <label class="mode"><input type="radio" name="mode" value="remote"> 连接远程服务器</label>
+</fieldset>
+
+<fieldset>
+  <legend>远程服务器地址</legend>
+  <input type="text" id="remoteUrl" placeholder="http://192.168.1.10:4173" autocomplete="off" spellcheck="false">
+  <p class="hint">留空或选择「本地自带」时，应用会自己起服务，数据存在本机用户目录。</p>
+</fieldset>
+
+<div class="actions">
+  <button id="cancel" type="button">取消</button>
+  <button id="save" class="primary" type="button">保存并重启</button>
+</div>
+<p id="message"></p>
+
+<script>
+  const modeInputs = [...document.querySelectorAll('input[name=mode]')];
+  const urlInput = document.getElementById('remoteUrl');
+  const message = document.getElementById('message');
+
+  function syncEnabled() {
+    const remote = modeInputs.find((el) => el.checked).value === 'remote';
+    urlInput.disabled = !remote;
+  }
+  modeInputs.forEach((el) => el.addEventListener('change', syncEnabled));
+
+  window.lumen.getConfig().then((config) => {
+    const mode = (modeInputs.find((el) => el.value === config.mode) || modeInputs[0]);
+    mode.checked = true;
+    urlInput.value = config.remoteUrl || '';
+    syncEnabled();
+  });
+
+  document.getElementById('cancel').addEventListener('click', () => window.close());
+
+  document.getElementById('save').addEventListener('click', async () => {
+    const mode = modeInputs.find((el) => el.checked).value;
+    const result = await window.lumen.setConfig({ mode, remoteUrl: urlInput.value });
+    if (!result.ok) {
+      message.textContent = result.message;
+      return;
+    }
+    message.textContent = '已保存，应用将重启。';
+    setTimeout(() => window.close(), 600);
+  });
+</script>
+</body>
+</html>

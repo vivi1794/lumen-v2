@@ -1,0 +1,22 @@
+{
+  "name": "guangyu",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "光屿 Lumen — 摄影师作品社区与线下活动平台（零依赖原型）",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node scripts/seed.mjs",
+    "seed:reset": "node scripts/seed.mjs --reset",
+    "test": "node scripts/test-unit.mjs && node scripts/test-api.mjs",
+    "test:unit": "node scripts/test-unit.mjs",
+    "test:api": "node scripts/test-api.mjs",
+    "test:lanes": "node scripts/test-lanes.mjs",
+    "shots": "node scripts/shoot.mjs",
+    "tour": "node scripts/tour.mjs",
+    "images": "python scripts/make-images.py"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "name": "lumen-desktop",
+  "version": "2.6.0",
+  "description": "光屿 Lumen 桌面应用",
+  "author": "Lumen",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64",
+    "icon": "node build/make-icon.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.3.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.lumen.photo",
+    "productName": "光屿 Lumen",
+    "directories": { "output": "release" },
+    "files": [
+      "main.js",
+      "preload.js",
+      "preload-settings.js",
+      "settings.html",
+      "build/icon.ico",
+      "build/tray.png",
+      {
+        "from": "../",
+        "to": "server",
+        "filter": [
+          "server.js",
+          "lib/**/*",
+          "routes/**/*",
+          "public/**/*",
+          "scripts/seed.mjs",
+          "package.json",
+          "data/seed-img/**/*"
+        ]
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.ico",
+      "artifactName": "光屿Lumen-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "光屿 Lumen",
+      "include": "build/uninstall.nsh"
+    }
+  }
+}

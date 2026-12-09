@@ -1,0 +1,9 @@
+{
+  "appId": "com.lumen.photo",
+  "appName": "光屿 Lumen",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false,
+    "allowNavigation": ["*"]
+  }
+}

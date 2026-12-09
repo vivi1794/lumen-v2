@@ -1,0 +1,27 @@
+# 文本文件按 LF 存，Windows 上检出自动转 CRLF（省得满仓库的换行符 diff）
+* text=auto eol=lf
+
+# 二进制：不做换行符转换
+*.jpg  binary
+*.jpeg binary
+*.png  binary
+*.gif  binary
+*.ico  binary
+*.mp4  binary
+*.webm binary
+*.exe  binary
+*.apk  binary
+*.zip binary
+*.jar  binary
+*.aar  binary
+*.keystore binary
+
+# 明确按 LF 的脚本
+*.js   text eol=lf
+*.mjs  text eol=lf
+*.css  text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.md   text eol=lf
+*.sh   text eol=lf
+*.yml  text eol=lf

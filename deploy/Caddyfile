@@ -1,0 +1,36 @@
+# Caddyfile —— 反向代理 + 自动 HTTPS（Caddy 会自动申请并续期证书）
+#
+# 用法：
+#   caddy run --config deploy/Caddyfile
+#
+# 前置：
+#   1) 域名 A 记录指向这台服务器
+#   2) 服务器安全组放行 80 / 443（**4199 不要放行**）
+#   3) 服务端只监听 127.0.0.1:4199
+
+lumen.你的域名.com {
+	encode zstd gzip
+
+	# 真实客户端 IP 交给后端（服务端需设 GUANGYU_TRUST_PROXY=1）
+	header_up X-Forwarded-For {http.request.remote.host}
+	header_up X-Real-IP {http.request.remote.host}
+	header_up X-Forwarded-Proto {scheme}
+
+	# 注意：不要改写 Host。Caddy 默认保留原始 Host，
+	# 服务端的来源校验（Origin 比对 Host）依赖它；
+	# 一旦改成 127.0.0.1:4199，浏览器发来的写操作会被当成跨域拒掉。
+
+	# 作品原图可能较大，别让默认上限卡住
+	request_body {
+		max_size 64MB
+	}
+
+	reverse_proxy 127.0.0.1:4199 {
+		flush_interval -1
+	}
+
+	log {
+		output file /var/log/caddy/lumen.log
+		format json
+	}
+}

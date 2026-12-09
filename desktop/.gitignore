@@ -1,0 +1,5 @@
+# 依赖与打包产物都不入库
+node_modules/
+release*/
+# 图标生成过程的中间产物（保留 icon.ico / tray.png）
+build/png/

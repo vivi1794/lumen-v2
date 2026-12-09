@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">光屿 Lumen</string>
+    <string name="title_activity_main">光屿 Lumen</string>
+    <string name="package_name">com.lumen.photo</string>
+    <string name="custom_url_scheme">com.lumen.photo</string>
+</resources>
